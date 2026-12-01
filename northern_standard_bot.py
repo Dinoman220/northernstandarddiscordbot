@@ -1,5 +1,5 @@
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 import asyncio
 import json
 import os
@@ -36,6 +36,13 @@ def load_data():
 def save_data(data):
     with open(FILE_PATH, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4)
+
+#Intents
+
+intents = discord.Intents.default()
+intents.presences = True
+intents.members = True
+intents.message_content = True
 
 # Discord Bot
 
@@ -110,6 +117,38 @@ async def on_message(message):
     await bot.process_commands(message)
 
 
+@tasks.loop(minutes=1)
+async def award_game_points():
+    points_data = load_data()
+    awarded_users = set() # Prevents double-counting if user shares multiple servers with the bot
+
+    for guild in bot.guilds:
+        for member in guild.members:
+            # Skip bots and already-counted users
+            if member.bot or member.id in awarded_users:
+                continue
+
+            # Check if any of the user's activities is playing a game
+            is_playing = any(
+                activity.type == discord.ActivityType.playing 
+                for activity in member.activities
+            )
+
+            if is_playing:
+                user_id = str(member.id) # JSON keys must be strings
+                points_data[user_id] = points_data.get(user_id, 0) + 2
+                awarded_users.add(member.id)
+
+    # Save updated points if anyone earned points
+    if awarded_users:
+        save_data(points_data)
+
+@award_game_points.before_loop
+async def before_award_loop():
+    # Wait until the bot is fully connected before starting the timer
+    await bot.wait_until_ready()
+
+
 # Leaderboard
 
 @bot.command()
@@ -171,6 +210,14 @@ async def announcement(ctx, *, message):
     if channel:
         await channel.send(f"{message}")
 
+@bot.event
+async def on_member_join(member):
+    print(f"{member.name} joined {member.guild.name}!")
+    
+    # Optional: Send a welcome message to a specific channel
+    channel = bot.get_channel(1575204878563942412)  # Replace with your channel ID
+    if channel:
+        await channel.send(f"Welcome to the server, {member.mention}!")
 
 # Line that runs the bot with a specific token
 
