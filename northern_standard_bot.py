@@ -217,7 +217,80 @@ async def on_member_join(member):
     # Optional: Send a welcome message to a specific channel
     channel = bot.get_channel(1575204878563942412)  # Replace with your channel ID
     if channel:
-        await channel.send(f"Welcome to the server, {member.mention}!")
+        await channel.send(discord.Embed(color=discord.Color.green, title=f"Welcome to {member.guild.name}, {member.name}."))
+
+@bot.command()
+@commands.has_permissions(administrator=True)
+async def warnings(ctx, user: discord.User = None):
+    # Default to the command author if no user is mentioned
+    target = user or ctx.author
+    user_id = str(target.id)
+
+    data = load_data()
+    user_warnings = data.get("warnings", {}).get(user_id, [])
+
+    if not user_warnings:
+        await ctx.send(f"{target.mention} has no warnings.")
+        return
+
+    embed = discord.Embed(
+        title=f"Warnings for {target.name}",
+        description=f"Total warnings: **{len(user_warnings)}**",
+        color=discord.Color.orange()
+    )
+
+    for index, warning in enumerate(user_warnings, start=1):
+        reason = warning.get("reason", "No reason provided")
+        mod_id = warning.get("moderator", "Unknown")
+        timestamp = int(warning.get("time", 0))
+
+        # Uses Discord's built-in relative/short timestamp formatting
+        time_str = f"<t:{timestamp}:f>" if timestamp else "Unknown time"
+
+        embed.add_field(
+            name=f"Warning #{index}",
+            value=f"**Reason:** {reason}\n**Moderator:** <@{mod_id}>\n**Date:** {time_str}",
+            inline=False
+        )
+
+    await ctx.send(embed=embed)
+
+@bot.command()
+@commands.has_permissions(administrator=True)  # Restricts command to moderators
+async def clearwarns(ctx, user: discord.User, warning_number: int = None):
+    data = load_data()
+    user_id = str(user.id)
+    user_warnings = data.get("warnings", {}).get(user_id, [])
+
+    if not user_warnings:
+        await ctx.send(f"{user.mention} has no warnings to clear.")
+        return
+
+    # Clear all warnings if no specific number is provided
+    if warning_number is None:
+        count = len(user_warnings)
+        del data["warnings"][user_id]
+        save_data(data)
+        await ctx.send(f"Cleared all **{count}** warning(s) for {user.mention}.")
+        return
+
+    # Validate the warning number (1-indexed to match the !warnings embed)
+    if warning_number < 1 or warning_number > len(user_warnings):
+        await ctx.send(
+            f"Invalid warning number. {user.mention} only has **{len(user_warnings)}** warning(s)."
+        )
+        return
+
+    # Remove the specific warning and clean up the key if the list is now empty
+    removed = user_warnings.pop(warning_number - 1)
+    if not user_warnings:
+        del data["warnings"][user_id]
+
+    save_data(data)
+    await ctx.send(
+        f"Removed warning **#{warning_number}** (*{removed.get('reason')}*) for {user.mention}."
+    )
+
 
 # Line that runs the bot with a specific token
 
