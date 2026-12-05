@@ -1,5 +1,6 @@
 import discord
 from discord.ext import commands, tasks
+from discord import app_commands
 import asyncio
 import json
 import os
@@ -8,6 +9,8 @@ import time
 from dotenv import load_dotenv
 import random
 import datetime
+from typing import Callable, Awaitable, Literal
+
 
 load_dotenv()
 
@@ -44,6 +47,26 @@ intents.presences = True
 intents.members = True
 intents.message_content = True
 
+class SimpleButtonView(discord.ui.View):
+    def __init__(
+        self,
+        label: str,
+        callback_func: Callable[[discord.Interaction], Awaitable[None]],
+        style: discord.ButtonStyle = discord.ButtonStyle.primary,
+        emoji: str | None = None,
+        timeout: float = 180.0
+    ):
+        super().__init__(timeout=timeout)
+        self.callback_func = callback_func
+
+        # Create and add the button dynamically
+        button = discord.ui.Button(label=label, style=style, emoji=emoji)
+        button.callback = self._on_click
+        self.add_item(button)
+
+    async def _on_click(self, interaction: discord.Interaction):
+        await self.callback_func(interaction)
+
 # Discord Bot
 
 bot = commands.Bot(command_prefix="?", intents=discord.Intents.all())
@@ -52,7 +75,11 @@ bot = commands.Bot(command_prefix="?", intents=discord.Intents.all())
 
 @bot.event
 async def on_ready():
-    print(f"Northern Standard Bot has logged in as {bot.user}")
+        guild = discord.Object(id=1575204878043840652)
+        bot.tree.copy_global_to(guild=guild)
+        await bot.tree.sync(guild=guild)
+        print("Commands synced!")
+        print(f"Northern Standard Bot has logged in as {bot.user}")
 
 # Warn Command
 
@@ -291,6 +318,46 @@ async def clearwarns(ctx, user: discord.User, warning_number: int = None):
         f"Removed warning **#{warning_number}** (*{removed.get('reason')}*) for {user.mention}."
     )
 
+@bot.command()
+async def info(ctx):
+    embed = discord.Embed(title="Apply for Moderator")
+
+    async def on_accept(btn_interaction: discord.Interaction):
+        await btn_interaction.response.send_message("https://forms.gle/XkGSyK7MTHbgiGFo6", ephemeral=True)
+
+    view = SimpleButtonView(label="Click Here!", callback_func=on_accept)
+    await ctx.send(embed=embed, view=view)
+
+@bot.tree.command(name="promote", description="Promote a youtube channel, social media account, or just any link in general!")
+@app_commands.describe(
+    type="Choose the type of link",
+    link="The actual link you want to send"
+)
+@app_commands.choices(type=[
+    app_commands.Choice(name="Social Media", value="social_media"),
+    app_commands.Choice(name="Plain Link", value="plain")
+])
+async def promote(
+    interaction: discord.Interaction, 
+    type: app_commands.Choice[str], 
+    link: str
+):
+    # Access the underlying string using type.value
+    if type.value == "plain":
+        embed = discord.Embed(
+            colour=discord.Color.green(), 
+            title="Page Link:", 
+            description=f"Please visit {link}"
+        )
+        await interaction.response.send_message(embed=embed)
+        
+    elif type.value == "social_media":
+        embed = discord.Embed(
+            colour=discord.Color.green(), 
+            title="Social media link:", 
+            description=f"Please promote the page/channel {link}"
+        )
+        await interaction.response.send_message(embed=embed)
 
 # Line that runs the bot with a specific token
 
