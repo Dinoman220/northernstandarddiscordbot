@@ -24,6 +24,9 @@ FILE_PATH = os.path.join(DATA_DIR, "data.json")
 
 os.makedirs(DATA_DIR, exist_ok=True)
 
+global go_ahead
+gambling_types = ["Coin Flip", "Blackjack"]
+
 # Json Setup
 
 # 1. Load/Retrieve data
@@ -359,6 +362,190 @@ async def promote(
         )
         await interaction.response.send_message(embed=embed)
 
+
+# Store active poll message IDs (use a database or JSON file if you want polls to survive bot restarts)
+active_polls = set()
+
+@bot.tree.command(name="poll", description="Poll between 2 options.")
+@app_commands.describe(
+    op1="Option 1",
+    op2="Option 2"
+)
+async def poll(interaction: discord.Interaction, op1: str, op2: str):
+    embed = discord.Embed(
+        colour=discord.Color.blue(),  # Added () here
+        title="Pick an option",
+        description=f"1️⃣ {op1}\n2️⃣ {op2}"
+    )
+    
+    # 1. Send the poll
+    await interaction.response.send_message(embed=embed)
+    
+    # 2. Fetch the message object we just sent
+    message = await interaction.original_response()
+    
+    # 3. Save the message ID so the listener knows to watch it
+    active_polls.add(message.id)
+    
+    # 4. Add the initial reaction options
+    await message.add_reaction("1️⃣")
+    await message.add_reaction("2️⃣")
+
+@bot.event
+async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
+    # Ignore messages that aren't active polls, and ignore the bot's own reactions
+    if payload.message_id not in active_polls or payload.user_id == bot.user.id:
+        return
+
+    emoji = str(payload.emoji)
+    channel = bot.get_channel(payload.channel_id)
+
+    if emoji == "1️⃣":
+        await channel.send(f"<@{payload.user_id}> voted for **Option 1**!")
+    elif emoji == "2️⃣":
+        await channel.send(f"<@{payload.user_id}> voted for **Option 2**!")
+
+class AcceptButton(discord.ui.View):
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.primary)
+    async def button_callback(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # Respond to the button click (ephemeral=True means only the clicker sees it)
+        await interaction.response.send_message("Gambling Accepted", ephemeral=True, go_ahead=True)
+
+gambling_types = ["coinflip", "dice"]  # Lowercase makes user typing easier
+
+class ChallengeView(discord.ui.View):
+    def __init__(self, opponent: discord.User):
+        super().__init__(timeout=30.0)
+        self.opponent = opponent
+        self.accepted = None  # None = timed out, True = accepted, False = declined
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        # Only let the challenged friend click the buttons
+        if interaction.user.id != self.opponent.id:
+            await interaction.response.send_message("This challenge isn't for you!", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.green)
+    async def accept_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.accepted = True
+        await interaction.response.edit_message(content="Challenge accepted! Rolling...", view=None)
+        self.stop()
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.red)
+    async def decline_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.accepted = False
+        await interaction.response.edit_message(content="Challenge declined.", view=None)
+        self.stop()
+
+gambling_types = ["coinflip", "dice"]
+
+class ChallengeView(discord.ui.View):
+    def __init__(self, opponent: discord.User):
+        super().__init__(timeout=30.0)
+        self.opponent = opponent
+        self.accepted = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.opponent.id:
+            await interaction.response.send_message("This challenge isn't for you!", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.green)
+    async def accept_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.accepted = True
+        await interaction.response.edit_message(content="Challenge accepted!", view=None)
+        self.stop()
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.red)
+    async def decline_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.accepted = False
+        await interaction.response.edit_message(content="Challenge declined.", view=None)
+        self.stop()
+
+
+@bot.command()
+async def gamble(ctx, game_type: str, wager: int, opponent: discord.User):
+    game_type = game_type.lower()
+
+    # 1. Basic checks
+    if game_type not in gambling_types:
+        return await ctx.send(f"Invalid game! Choose from: `{', '.join(gambling_types)}`")
+    if opponent.id == ctx.author.id or opponent.bot:
+        return await ctx.send("You need to challenge another human friend!")
+    if wager <= 0:
+        return await ctx.send("Wager must be at least **1 XP**.")
+
+    # 2. Check if both players have enough XP right now
+    data = load_data()
+    author_xp = data.get(str(ctx.author.id), 0)
+    opponent_xp = data.get(str(opponent.id), 0)
+
+    if author_xp < wager:
+        return await ctx.send(f"You don't have enough XP! (Your XP: **{author_xp}**)")
+    if opponent_xp < wager:
+        return await ctx.send(f"{opponent.display_name} doesn't have enough XP! (Their XP: **{opponent_xp}**)")
+
+    # 3. Send the invite and wait for the button click
+    view = ChallengeView(opponent)
+    embed = discord.Embed(
+        colour=discord.Colour.brand_red(),
+        title="🎲 Gambling Request",
+        description=f"{ctx.author.mention} challenged {opponent.mention} to **{game_type}** for **{wager} XP**!"
+    )
+    await ctx.send(embed=embed, view=view)
+    await view.wait()
+
+    if view.accepted is None:
+        return await ctx.send(f"⏳ {opponent.display_name} didn't respond in time.")
+    if view.accepted is False:
+        return await ctx.send(f"❌ {opponent.display_name} declined {ctx.author.display_name}'s request.")
+
+    # 4. Reload data right before updating so chat XP earned during the wait isn't overwritten
+    data = load_data()
+    author_id = str(ctx.author.id)
+    opponent_id = str(opponent.id)
+
+    # Re-verify XP in case one of them spent/lost it while waiting
+    if data.get(author_id, 0) < wager or data.get(opponent_id, 0) < wager:
+        return await ctx.send("⚠️ One of you no longer has enough XP to cover the bet!")
+
+    # 5. Play the game and determine winner/loser
+    if game_type == "coinflip":
+        await ctx.send(f"🪙 **{ctx.author.display_name}** is Heads, **{opponent.display_name}** is Tails...")
+        side = random.choice(["Heads", "Tails"])
+        winner = ctx.author if side == "Heads" else opponent
+        loser = opponent if side == "Heads" else ctx.author
+        result_text = f"It landed on **{side}**!"
+
+    elif game_type == "dice":
+        author_roll = random.randint(1, 100)
+        opponent_roll = random.randint(1, 100)
+        await ctx.send(f"🎲 **{ctx.author.display_name}** rolled **{author_roll}** | **{opponent.display_name}** rolled **{opponent_roll}**")
+
+        if author_roll == opponent_roll:
+            return await ctx.send("🤝 It's a tie! Both players keep their XP.")
+
+        winner = ctx.author if author_roll > opponent_roll else opponent
+        loser = opponent if author_roll > opponent_roll else ctx.author
+        result_text = f"**{winner.display_name}** rolled higher!"
+
+    # 6. Transfer the XP and save
+    winner_id = str(winner.id)
+    loser_id = str(loser.id)
+
+    data[winner_id] = data.get(winner_id, 0) + wager
+    data[loser_id] = data.get(loser_id, 0) - wager
+    save_data(data)
+
+    await ctx.send(
+        f"{result_text} 🎉 **{winner.display_name}** wins **{wager} XP** from {loser.display_name}!\n"
+        f"New totals — {winner.display_name}: **{data[winner_id]} XP** | {loser.display_name}: **{data[loser_id]} XP**"
+    )
+
 # Line that runs the bot with a specific token
+# |
+#\ /
 
 bot.run(TOKEN)
